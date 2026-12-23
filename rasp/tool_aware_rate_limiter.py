@@ -4,13 +4,14 @@ Specifically targets fuzzing tools, Arjun, brute force and other attack tools
 with stricter, adaptive rate limits
 """
 
+import json
 import time
 import re
 from typing import Dict, Tuple
 from storage.redis_client import get_redis
 from utils.redis_keys import RedisKeyBuilder
-from config.constants import WHITELIST_IPS
-from monitoring.logger import log_event
+from config.constants import WHITELIST_IPS, ENDPOINT_RATE_LIMITS
+from config.settings import settings
 
 class ToolAwareRateLimiter:
     """
@@ -144,7 +145,10 @@ class ToolAwareRateLimiter:
         if attempts is None:
             attempts_data = {"total": 0, "failed": 0, "last_attempt": time.time()}
         else:
-            attempts_data = eval(attempts)  # Parse stored dict
+            try:
+                attempts_data = json.loads(attempts)
+            except (TypeError, ValueError):
+                attempts_data = {"total": 0, "failed": 0, "last_attempt": time.time()}
         
         # Check if response indicates failure (4xx errors)
         if response_status >= 400:
@@ -154,7 +158,7 @@ class ToolAwareRateLimiter:
         attempts_data["last_attempt"] = time.time()
         
         # Store updated attempts (TTL: 60 seconds)
-        self.r.setex(tracking_key, 60, str(attempts_data))
+        self.r.setex(tracking_key, 60, json.dumps(attempts_data))
         
         # Detect brute force: >50% failed attempts in short window
         if attempts_data["total"] >= 3:
@@ -228,13 +232,16 @@ class ToolAwareRateLimiter:
             }
         
         # 4. Check for rapid endpoint switching (scanner behavior)
-        scanner_limit = self._check_scanner_behavior(ip)
+        scanner_limit = self._check_scanner_behavior(ip, endpoint)
         if scanner_limit:
             return scanner_limit
         
         # 5. Default: Normal rate limits from configuration
-        from config.constants import ENDPOINT_RATE_LIMITS
-        config = ENDPOINT_RATE_LIMITS.get(endpoint, ENDPOINT_RATE_LIMITS["default"])
+        normalized = endpoint.rstrip("/") or "/"
+        config = ENDPOINT_RATE_LIMITS.get(normalized) or {
+            "max_requests": settings.RATE_LIMIT_DEFAULT_REQUESTS,
+            "window_seconds": settings.RATE_LIMIT_WINDOW_SECONDS,
+        }
         
         return {
             "max_requests": config["max_requests"],
@@ -243,26 +250,40 @@ class ToolAwareRateLimiter:
             "risk_level": "LOW"
         }
     
-    def _check_scanner_behavior(self, ip: str) -> Dict:
+    def _check_scanner_behavior(self, ip: str, endpoint: str) -> Dict:
         """
         Detect scanner behavior: rapid endpoint switching
         """
         tracking_key = RedisKeyBuilder.endpoint_tracking(ip)
-        endpoints = self.r.get(tracking_key)
+        raw = self.r.get(tracking_key)
+        now = time.time()
+
+        if raw:
+            try:
+                endpoint_data = json.loads(raw)
+            except (TypeError, ValueError):
+                endpoint_data = {"endpoints": {}, "start_time": now}
+        else:
+            endpoint_data = {"endpoints": {}, "start_time": now}
+
+        if now - endpoint_data.get("start_time", now) > 60:
+            endpoint_data = {"endpoints": {}, "start_time": now}
+
+        endpoints_map = endpoint_data.setdefault("endpoints", {})
+        endpoints_map[endpoint] = endpoints_map.get(endpoint, 0) + 1
+        self.r.setex(tracking_key, 60, json.dumps(endpoint_data))
+
+        unique_endpoints = len(endpoints_map)
         
-        if endpoints:
-            endpoint_data = eval(endpoints)
-            unique_endpoints = len(endpoint_data.get("endpoints", {}))
-            
-            # If accessing >15 different endpoints in 60s = scanner
-            if unique_endpoints > 15:
-                return {
-                    "max_requests": 1,
-                    "window_seconds": 60,
-                    "reason": f"Scanner behavior detected: {unique_endpoints} endpoints in 60s",
-                    "risk_level": "CRITICAL",
-                    "pattern": "scanner"
-                }
+        # If accessing >15 different endpoints in 60s = scanner
+        if unique_endpoints > 15:
+            return {
+                "max_requests": 1,
+                "window_seconds": 60,
+                "reason": f"Scanner behavior detected: {unique_endpoints} endpoints in 60s",
+                "risk_level": "CRITICAL",
+                "pattern": "scanner"
+            }
         
         return None
     

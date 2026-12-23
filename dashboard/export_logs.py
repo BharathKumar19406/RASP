@@ -23,7 +23,9 @@ def show_export():
         "attack_type": e.attack_type,
         "drift_score": e.drift_score,
         "confidence": e.attack_confidence,
-        "evidence": e.attack_evidence
+        "evidence": e.attack_evidence,
+        "is_blocked": getattr(e, "is_blocked", False),
+        "block_reason": getattr(e, "block_reason", "")
     } for e in events])
 
     col1, col2 = st.columns(2)

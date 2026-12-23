@@ -78,8 +78,8 @@ def classify_attack(endpoint: str, method: str, body: str, headers: dict, featur
             "description": f"Server-Side Request Forgery (SSRF) detected. Internal IP addresses (127.0.0.1/localhost) referenced. Endpoint: {endpoint}"
         }
 
-    # 5. Command Injection
-    if any(cmd in body for cmd in ["; cat ", "&& id", "$(whoami)", "| ls"]):
+    # 5. Command Injection (path, query, or body)
+    if getattr(features, "has_cmd_injection", False) or any(cmd in body for cmd in ["; cat ", "&& id", "$(whoami)", "| ls"]):
         evidence.append("shell_metachar")
         return {
             "type": "Command Injection",
@@ -90,8 +90,8 @@ def classify_attack(endpoint: str, method: str, body: str, headers: dict, featur
             "description": f"Shell metacharacters and command injection patterns detected. Attempt to execute system commands. Endpoint: {endpoint}"
         }
 
-    # 6. XXE
-    if "<!DOCTYPE" in body and ("<!ENTITY" in body or "SYSTEM" in body):
+    # 6. XXE (path, query, or body)
+    if getattr(features, "has_xxe", False) or ("<!DOCTYPE" in body and ("<!ENTITY" in body or "SYSTEM" in body)):
         evidence.append("xml_dtd")
         return {
             "type": "XXE Attempt",
@@ -102,7 +102,21 @@ def classify_attack(endpoint: str, method: str, body: str, headers: dict, featur
             "description": f"XML External Entity (XXE) injection detected. XML DTD and ENTITY/SYSTEM declarations found. Endpoint: {endpoint}"
         }
 
-    # 7. Parameter Spam
+    # 7. JWT / Auth Abuse
+    if getattr(features, "has_jwt_abuse", False):
+        jwt_reasons = getattr(features, "jwt_abuse_reasons", ["suspicious_jwt"])
+        evidence.extend(jwt_reasons)
+        is_critical = any(r in jwt_reasons for r in ("jwt_alg_none", "jwt_missing_signature"))
+        return {
+            "type": "JWT/Auth Abuse",
+            "category": "JWT_AUTH_ABUSE",
+            "confidence": 0.93 if is_critical else 0.85,
+            "risk_level": "CRITICAL" if is_critical else "HIGH",
+            "evidence": evidence,
+            "description": f"JWT/authentication abuse detected ({', '.join(jwt_reasons)}). Endpoint: {endpoint}"
+        }
+
+    # 8. Parameter Spam
     if features.param_count > 20:
         evidence.append("excessive_params")
         return {
@@ -114,7 +128,7 @@ def classify_attack(endpoint: str, method: str, body: str, headers: dict, featur
             "description": f"Excessive query parameters detected ({features.param_count} params). Possible parameter pollution or fuzzing attack. Endpoint: {endpoint}"
         }
 
-    # 8. Payload Flooding (behavioral fallback)
+    # 9. Payload Flooding (behavioral fallback)
     if drift_score > 30 and features.body_size > 1000:
         evidence.append("large_body")
         return {

@@ -17,7 +17,12 @@ def toggle_flag(event_id, new_status):
         db_local.close()
 
 def show_dashboard():
-    st.subheader("🚨 Security Events & Request Analysis")
+    header_col, refresh_col = st.columns([5, 1])
+    with header_col:
+        st.subheader("🚨 Security Events & Request Analysis")
+    with refresh_col:
+        if st.button("🔄 Refresh", width="stretch"):
+            st.rerun()
     
     db = SessionLocal()
     try:
@@ -34,16 +39,19 @@ def show_dashboard():
     
     # ==================== TAB 1: OVERVIEW ====================
     with tab1:
-        col1, col2, col3, col4 = st.columns(4)
+        col1, col2, col3, col4, col5 = st.columns(5)
         with col1:
             st.metric("Total Events", len(events))
         with col2:
+            blocked_count = sum(1 for e in events if getattr(e, "is_blocked", False))
+            st.metric("⛔ Blocked Requests", blocked_count)
+        with col3:
             high_risk = sum(1 for e in events if e.risk_level == "HIGH")
             st.metric("🚨 High Risk", high_risk)
-        with col3:
+        with col4:
             adapted = sum(1 for e in events if e.adaptation_triggered)
             st.metric("📈 Adapted", adapted)
-        with col4:
+        with col5:
             unique_ips = len(set(e.ip_hash for e in events))
             st.metric("Unique IPs", unique_ips)
         
@@ -85,13 +93,15 @@ def show_dashboard():
         st.write("### Request Details with Full Context")
         
         # Filter options
-        col1, col2, col3 = st.columns(3)
+        col1, col2, col3, col4 = st.columns(4)
         with col1:
             selected_risk = st.multiselect("Risk Level", ["LOW", "MEDIUM", "HIGH"], default=["LOW", "MEDIUM", "HIGH"], key="risk_filter_tab2")
         with col2:
             selected_attacks = st.multiselect("Attack Type", list(set(e.attack_type for e in events)), key="attack_filter_tab2")
         with col3:
             timerange = st.radio("Time Range", ["Last Hour", "Last Day", "All"], horizontal=True, key="time_tab2")
+        with col4:
+            blocked_only = st.checkbox("Blocked Only", value=False, key="blocked_only_tab2")
         
         # Filter events
         filtered_events = events
@@ -107,10 +117,14 @@ def show_dashboard():
         
         if selected_attacks:
             filtered_events = [e for e in filtered_events if e.attack_type in selected_attacks]
+
+        if blocked_only:
+            filtered_events = [e for e in filtered_events if getattr(e, "is_blocked", False)]
         
         # Display detailed events
         for idx, event in enumerate(filtered_events):
-            with st.expander(f"📌 {event.timestamp.strftime('%H:%M:%S')} | {event.attack_type} | {event.endpoint[:40]}", expanded=False):
+            blocked_tag = " | ⛔ BLOCKED" if getattr(event, "is_blocked", False) else ""
+            with st.expander(f"📌 {event.timestamp.strftime('%H:%M:%S')} | {event.attack_type}{blocked_tag} | {event.endpoint[:40]}", expanded=False):
                 col1, col2, col3 = st.columns(3)
                 
                 with col1:
@@ -125,6 +139,8 @@ def show_dashboard():
                     st.write("**📊 Risk Level**")
                     risk_color = {"LOW": "🟢", "MEDIUM": "🟡", "HIGH": "🔴"}
                     st.write(f"{risk_color.get(event.risk_level, '⚪')} {event.risk_level}")
+                    if getattr(event, "is_blocked", False):
+                        st.write(f"**⛔ Blocked:** {getattr(event, 'block_reason', '') or 'Policy violation'}")
                     flag_status = "🚩 Flagged" if hasattr(event, 'is_flagged') and event.is_flagged else ""
                     if flag_status:
                         st.write(f"**{flag_status}**")
@@ -150,13 +166,21 @@ def show_dashboard():
                     st.write("**Category**")
                     category_badges = {
                         "SQL_INJECTION": "🔴",
+                        "SQLMAP_ATTACK": "🔴",
                         "XSS": "🟠",
                         "PATH_TRAVERSAL": "🟡",
                         "SSRF": "🔵",
                         "COMMAND_INJECTION": "🔴",
                         "XXE": "🟣",
+                        "JWT_AUTH_ABUSE": "🔴",
                         "PARAMETER_SPAM": "🟠",
                         "PAYLOAD_FLOODING": "🔴",
+                        "BRUTE_FORCE": "🔴",
+                        "FUZZING": "🟠",
+                        "SCANNER": "🟡",
+                        "CREDENTIAL_STUFFING": "🔴",
+                        "RATE_LIMIT": "⛔",
+                        "BLOCKED_IP": "⛔",
                         "BEHAVIORAL_ANOMALY": "⚪"
                     }
                     badge = category_badges.get(event.attack_category, "⚪")
@@ -198,13 +222,21 @@ def show_dashboard():
         # Create sector breakdown
         sectors_map = {
             "SQL_INJECTION": "Database Attack",
+            "SQLMAP_ATTACK": "Database Attack",
             "XSS": "Client-Side Attack",
             "PATH_TRAVERSAL": "File System Attack",
             "SSRF": "Network Attack",
             "COMMAND_INJECTION": "System Command Attack",
             "XXE": "XML Attack",
+            "JWT_AUTH_ABUSE": "Auth/JWT Abuse",
+            "BRUTE_FORCE": "Auth/JWT Abuse",
+            "CREDENTIAL_STUFFING": "Auth/JWT Abuse",
             "PARAMETER_SPAM": "Fuzzing/Enumeration",
+            "FUZZING": "Fuzzing/Enumeration",
+            "SCANNER": "Fuzzing/Enumeration",
             "PAYLOAD_FLOODING": "DoS/Resource Abuse",
+            "RATE_LIMIT": "Rate Limit / Block",
+            "BLOCKED_IP": "Rate Limit / Block",
             "BEHAVIORAL_ANOMALY": "Behavioral Anomaly"
         }
         
@@ -270,6 +302,3 @@ def show_dashboard():
                     if st.button("Flag for Review", key=f"flag_{e.id}"):
                         toggle_flag(e.id, True)
                         st.rerun()
-
-        # Footer
-        st.caption("Verification report generated on 2026-04-16. All tests performed in full production-emulated RASP environment.")

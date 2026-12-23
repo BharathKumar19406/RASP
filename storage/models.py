@@ -19,7 +19,7 @@ class RuntimeEvent(Base):
     attack_type = Column(String, index=True)
     attack_confidence = Column(Float)
     attack_evidence = Column(Text)
-    attack_category = Column(String)  # SQL, XSS, Path Traversal, SSRF, Command Injection, XXE, Parameter Spam, Behavioral Anomaly
+    attack_category = Column(String)  # SQL_INJECTION, XSS, PATH_TRAVERSAL, SSRF, COMMAND_INJECTION, XXE, JWT_AUTH_ABUSE, PARAMETER_SPAM, etc.
     attack_description = Column(Text)  # Detailed description of what triggered the detection
     request_sample = Column(Text)  # Sample of request body/params
     baseline_before = Column(Float)  # Baseline value before adaptation
@@ -28,3 +28,5 @@ class RuntimeEvent(Base):
     user_role = Column(String)
     user_agent = Column(String)
     is_flagged = Column(Boolean, default=False)  # For SOC Analysts to flag/unflag request
+    is_blocked = Column(Boolean, default=False, index=True)  # Whether the request was blocked (403/429)
+    block_reason = Column(String, default="")  # Reason the request was blocked

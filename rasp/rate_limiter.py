@@ -5,6 +5,7 @@ Supports multiple strategies: Token Bucket, Sliding Window, Fixed Window, Adapti
 
 import time
 import json
+import uuid
 from typing import Dict, Tuple
 from storage.redis_client import get_redis
 from utils.redis_keys import RedisKeyBuilder
@@ -76,6 +77,11 @@ class TokenBucketRateLimiter(RateLimitStrategy):
                 "strategy": "token_bucket"
             }
 
+    def reset(self, ip: str):
+        r = get_redis()
+        for key in r.scan_iter(f"ratelimit:token_bucket:{ip}:*"):
+            r.delete(key)
+
 
 class SlidingWindowRateLimiter(RateLimitStrategy):
     """
@@ -99,8 +105,8 @@ class SlidingWindowRateLimiter(RateLimitStrategy):
         request_count = r.zcard(key)
         
         if request_count < max_requests:
-            # Allow request - add timestamp
-            r.zadd(key, {str(now): now})
+            # Allow request - add unique member scored by timestamp
+            r.zadd(key, {f"{now}:{uuid.uuid4().hex[:8]}": now})
             r.expire(key, window_seconds + 1)
             
             return True, {
@@ -121,6 +127,11 @@ class SlidingWindowRateLimiter(RateLimitStrategy):
                 "reset_in": reset_in,
                 "strategy": "sliding_window"
             }
+
+    def reset(self, ip: str):
+        r = get_redis()
+        for key in r.scan_iter(f"ratelimit:sliding_window:{ip}:*"):
+            r.delete(key)
 
 
 class FixedWindowRateLimiter(RateLimitStrategy):
@@ -156,6 +167,11 @@ class FixedWindowRateLimiter(RateLimitStrategy):
                 "strategy": "fixed_window"
             }
 
+    def reset(self, ip: str):
+        r = get_redis()
+        for key in r.scan_iter(f"ratelimit:fixed_window:{ip}:*"):
+            r.delete(key)
+
 
 class AdaptiveRateLimiter(RateLimitStrategy):
     """
@@ -190,8 +206,8 @@ class AdaptiveRateLimiter(RateLimitStrategy):
         # Detect anomalies (spike = 3x average)
         if stats["avg_rate"] > 0 and current_rate > stats["avg_rate"] * 3:
             stats["spike_count"] += 1
-            # Reduce limit during spike
-            adjusted_limit = max(5, int(max_requests * 0.5))
+            # Reduce limit during spike (never exceed configured max_requests)
+            adjusted_limit = max(1, int(max_requests * 0.5))
         else:
             stats["spike_count"] = max(0, stats["spike_count"] - 1)
             # Gradually increase limit back to normal
@@ -219,6 +235,12 @@ class AdaptiveRateLimiter(RateLimitStrategy):
                 "adjusted_limit": adjusted_limit,
                 "anomaly_level": stats["spike_count"]
             }
+
+    def reset(self, ip: str):
+        r = get_redis()
+        for pattern in (f"ratelimit:adaptive:{ip}:*", f"ratelimit:stats:{ip}:*"):
+            for key in r.scan_iter(pattern):
+                r.delete(key)
 
 
 class RateLimiter:

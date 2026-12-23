@@ -1,5 +1,10 @@
+import base64
+import json
 import re
-from dataclasses import dataclass
+import time
+from dataclasses import dataclass, field
+from typing import List
+from urllib.parse import unquote_plus
 from fastapi import Request
 from utils.crypto import hash_ip
 
@@ -17,6 +22,64 @@ class RequestFeatures:
     has_path_traversal: bool
     has_ssr: bool
     has_jwt: bool
+    has_cmd_injection: bool = False
+    has_xxe: bool = False
+    has_jwt_abuse: bool = False
+    jwt_abuse_reasons: List[str] = field(default_factory=list)
+
+
+def _decode_jwt_segment(segment: str):
+    """Safely decode a base64url-encoded JWT segment into JSON."""
+    padded = segment + "=" * (-len(segment) % 4)
+    decoded = base64.urlsafe_b64decode(padded.encode("ascii"))
+    return json.loads(decoded.decode("utf-8"))
+
+
+def _analyze_jwt_auth(auth_header: str, full_request_text: str) -> tuple[bool, bool, List[str]]:
+    """Inspect Authorization header and request payload for JWT/auth abuse."""
+    reasons: List[str] = []
+    has_jwt = False
+
+    if auth_header and auth_header.lower().startswith("bearer "):
+        has_jwt = True
+        token = auth_header[7:].strip()
+        if not token:
+            reasons.append("empty_bearer_token")
+        else:
+            parts = token.split(".")
+            if len(parts) != 3 or not parts[0] or not parts[1]:
+                reasons.append("malformed_jwt")
+            else:
+                try:
+                    header = _decode_jwt_segment(parts[0])
+                    if not isinstance(header, dict):
+                        reasons.append("invalid_jwt_header")
+                    else:
+                        alg = str(header.get("alg", "")).strip().lower()
+                        if alg in ("", "none"):
+                            reasons.append("jwt_alg_none")
+                        elif not parts[2]:
+                            reasons.append("jwt_missing_signature")
+                except Exception:
+                    reasons.append("invalid_jwt_header")
+
+                try:
+                    payload = _decode_jwt_segment(parts[1])
+                    if not isinstance(payload, dict):
+                        reasons.append("invalid_jwt_payload")
+                    elif "exp" in payload:
+                        exp = float(payload["exp"])
+                        if exp < time.time():
+                            reasons.append("jwt_expired_token")
+                except Exception:
+                    reasons.append("invalid_jwt_payload")
+
+    if re.search(r'(?i)"alg"\s*:\s*"none"|eyJhbGciOiJub25l', full_request_text):
+        if "jwt_alg_none" not in reasons:
+            reasons.append("jwt_alg_none")
+
+    return has_jwt, bool(reasons), reasons
+
 
 def extract_features(request: Request, body: str) -> RequestFeatures:
     endpoint = request.url.path
@@ -24,18 +87,35 @@ def extract_features(request: Request, body: str) -> RequestFeatures:
     ip = request.client.host if request.client else "127.0.0.1"
     ip_hash = hash_ip(ip)
     ua = request.headers.get("user-agent", "")
-    
+    auth_header = request.headers.get("authorization", "")
+
     body_size = len(body)
     param_count = len(request.query_params)
-    
-    # Combined analysis of path, query, and body for thorough detection
-    full_request_text = f"{endpoint} ?{request.url.query} {body}"
-    
+
+    # Combined analysis of decoded path, query, and body for thorough detection
+    decoded_path = unquote_plus(endpoint)
+    decoded_query = unquote_plus(request.url.query)
+    full_request_text = f"{endpoint} {decoded_path} ?{request.url.query} ?{decoded_query} {body}"
+
     has_sql = bool(re.search(r"(?i)(union\s+select|or\s+1\s*=\s*1|' OR '|\-\-)", full_request_text))
     has_xss = bool(re.search(r"<script|javascript:|alert\(|onerror=|onload=", full_request_text, re.IGNORECASE))
     has_path_traversal = bool(re.search(r"\.\./|\.\.\\|/etc/passwd|/etc/shadow|windows/system32|boot\.ini", full_request_text, re.IGNORECASE))
     has_ssr = bool(re.search(r"127\.0\.0\.1|localhost|169\.254\.169\.254|metadata\.google\.internal", full_request_text, re.IGNORECASE))
-    has_jwt = "Authorization" in request.headers and "Bearer " in request.headers["Authorization"]
+    has_cmd_injection = bool(
+        re.search(
+            r"(;\s*(cat|ls|id|whoami|uname|curl|wget|bash|sh)\b"
+            r"|&&\s*(cat|ls|id|whoami|uname|curl|wget|bash|sh)\b"
+            r"|\|\s*(cat|ls|id|whoami|uname|bash|sh)\b"
+            r"|\$\([^)]+\)|`[^`]+`)",
+            full_request_text,
+            re.IGNORECASE,
+        )
+    )
+    has_xxe = bool(
+        re.search(r"(?i)<!DOCTYPE[^>]*>|<!ENTITY\s+", full_request_text)
+        and re.search(r"(?i)(<!ENTITY|SYSTEM\s|PUBLIC\s)", full_request_text)
+    )
+    has_jwt, has_jwt_abuse, jwt_abuse_reasons = _analyze_jwt_auth(auth_header, full_request_text)
 
     return RequestFeatures(
         endpoint=endpoint,
@@ -49,5 +129,9 @@ def extract_features(request: Request, body: str) -> RequestFeatures:
         has_xss=has_xss,
         has_path_traversal=has_path_traversal,
         has_ssr=has_ssr,
-        has_jwt=has_jwt
+        has_jwt=has_jwt,
+        has_cmd_injection=has_cmd_injection,
+        has_xxe=has_xxe,
+        has_jwt_abuse=has_jwt_abuse,
+        jwt_abuse_reasons=jwt_abuse_reasons,
     )

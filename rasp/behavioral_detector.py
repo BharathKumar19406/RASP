@@ -65,7 +65,7 @@ class BehavioralAttackDetector:
         r"(?i)(load_file|into.*outfile)",             # File operations
         r"(?i)(\*/\*.*\*/|#|--|;)",                   # Comment injection
         r"(?i)(cast\(|convert\()",                    # Type casting
-        r"(?i)(\*\*|^)",                              # Power operators
+        r"(?i)(\*\*|\^)",                              # Power operators
     ]
     
     # Brute force detection patterns

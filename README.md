@@ -1,762 +1,237 @@
-# 🛡️ RASP v2.0 - Runtime Application Self-Protection System
+# 🛡️ RASP — Runtime Application Self-Protection System
 
-**Complete Documentation & Implementation Guide**  
-**Date**: March 30, 2026 | **Version**: 2.0
-
----
-
-## 📑 Table of Contents
-
-1. [Quick Start](#quick-start)
-2. [System Architecture](#system-architecture)
-3. [Features & Improvements](#features--improvements)
-4. [Rate Limiting Systems](#rate-limiting-systems)
-5. [Implementation Details](#implementation-details)
-6. [Configuration Guide](#configuration-guide)
-7. [Testing & Validation](#testing--validation)
-8. [Deployment Guide](#deployment-guide)
+A self-contained Runtime Application Self-Protection (RASP) layer built with **FastAPI**, **Redis**, **SQLite**, and **Streamlit**. It inspects every API request in real time without depending on an external firewall or WAF, combines baseline profiling and drift detection with static/behavioral attack detectors and automatic IP blocking, supports interchangeable rate-limiting strategies, and provides a live Streamlit dashboard for monitoring threats and blocked requests.
 
 ---
 
-## Quick Start
+## ✨ Key Features
 
-### Prerequisites
-```bash
-Python 3.8+
-Redis (or will use FakeRedis as fallback)
-FastAPI
-Streamlit (for dashboard)
+- **Real-Time Request Interception (`rasp/interceptor.py`)**
+  - FastAPI/Starlette middleware (`RASPMiddleware`) that inspects path, query parameters, headers, and body on every incoming API request (excluding `/health`).
+  - No external WAF or reverse-proxy dependency required.
+
+- **Baseline Profiling & Drift Detection (`rasp/baseline_profiler.py`, `rasp/drift_analyzer.py`)**
+  - Learns normal request body-size distributions per endpoint and HTTP method in Redis (sliding window of up to 1,000 samples).
+  - Computes an adaptive P95-based threshold after 50 samples and flags anomalous drift scores (`LOW` < 15, `MEDIUM` 15–29, `HIGH` ≥ 30).
+
+- **Static & Behavioral Attack Detection (`rasp/feature_extractor.py`, `rasp/classifier.py`, `rasp/behavioral_detector.py`)**
+  - **SQL Injection** (including SQLMap-like multi-pattern sequences)
+  - **Cross-Site Scripting (XSS)**
+  - **Command Injection** (inspected across path, query, and body)
+  - **Path Traversal** (`../`, `..\\`, `/etc/passwd`, `windows/system32`, etc.)
+  - **XXE (XML External Entity)** (inspected across path, query, and body)
+  - **SSRF (Server-Side Request Forgery)** (`127.0.0.1`, `localhost`, cloud metadata IPs)
+  - **Parameter Spam** (excessive query parameters > 20)
+  - **JWT / Auth Abuse** (empty Bearer token, malformed JWT, `alg: none`, missing signature, invalid header/payload, expired `exp`)
+  - **Behavioral & Tool-Aware Detection** (SQLMap, Nikto, Nmap, Burp, OWASP ZAP, Acunetix, Metasploit, Arjun, FFuf, DirBuster, Gobuster, WFuzz, Commix, XSStrike, brute force, fuzzing, vulnerability scanning, credential stuffing, and payload flooding)
+
+- **Automatic IP Blocking (`rasp/mitigator.py`)**
+  - Automatically blocks offending IPs in Redis for `RATE_LIMIT_BLOCK_DURATION` seconds (default: `300` s / 5 minutes) upon `HIGH` drift, `CRITICAL`/`HIGH` attack detection, or rate-limit violations (when `BLOCK_ON_RATE_LIMIT=true`).
+  - Supports `SAFE_MODE=true` for detect-only / dry-run operation.
+
+- **Interchangeable Rate-Limiting Strategies (`rasp/rate_limiter.py`, `rasp/tool_aware_rate_limiter.py`)**
+  - Switch strategies via `RATE_LIMIT_STRATEGY` in `.env`:
+    - `token_bucket` *(default)* — smooth burst handling with continuous refill
+    - `sliding_window` — timestamp-accurate enforcement using Redis sorted sets
+    - `fixed_window` — lightweight per-window counter
+    - `adaptive` — dynamically halves limits during traffic spikes (3× EMA average)
+  - Enforces stricter per-endpoint limits for sensitive routes than public APIs (`config/constants.py`):
+
+    | Endpoint | Max Requests | Window |
+    |----------|-------------|--------|
+    | `/login` | 5 | 60 s |
+    | `/api/auth` | 5 | 60 s |
+    | `/upload` | 2 | 1 s |
+    | `/export` | 1 | 10 s |
+    | `/api/users` | 10 | 1 s |
+    | Default | 10 | 1 s |
+
+  - Tool-aware overrides tighten limits further (1–5 req/min) when attack tools, brute force, fuzzing, or scanning patterns are detected.
+
+- **Live Streamlit Dashboard (`dashboard/`)**
+  - Four interactive tabs inside the authenticated admin console (`dashboard/welcome.py`):
+    1. **Overview** — Live metrics (Total Events, Blocked Requests, High Risk, Adapted, Unique IPs), Risk Level chart, Top Attack Types chart.
+    2. **Detailed Events** — Filter by risk level, attack type, time range, or **Blocked Only**, with full request context, evidence, block reason, and baseline adaptation metrics.
+    3. **Request Sectors** — Attack breakdown grouped by security sector (Database, Client-Side, File System, Network, System Command, XML, Auth/JWT Abuse, Fuzzing/Enumeration, DoS/Resource Abuse, Rate Limit / Block, Behavioral Anomaly).
+    4. **SOC Analyst** — Triage queue for flagging/unflagging Medium/High risk incidents via persistent `is_flagged` state.
+  - **Settings & Export** — Toggle `SAFE_MODE`, filter attack types, and export security logs (including `is_blocked` and `block_reason`) as **CSV** or **JSON**.
+
+---
+
+## 🏗️ Architecture
+
+```
+Incoming HTTP Request
+        │
+        ▼
+┌────────────────────────────────────┐
+│  RASPMiddleware (FastAPI/Starlette)│
+│  1. Skip /health                   │
+│  2. Blocked IP check (Redis)       │
+│  3. Interchangeable + tool-aware   │
+│     rate limiter (429 + block)     │
+│  4. Feature extraction             │
+│  5. Baseline update & drift score  │
+│  6. Static + behavioral classifier │
+│     (SQLi, XSS, CmdI, Traversal,   │
+│      XXE, SSRF, Param Spam, JWT)   │
+│  7. Log event & block status       │
+│  8. Auto-block IP (403) if HIGH    │
+└───────────┬────────────────────────┘
+            │
+   ┌────────┼────────┐
+   ▼        ▼        ▼
+ Redis    SQLite   Audit Log
+(state,  (events, (rate_limit_
+limits,  flags,   violations.log)
+blocks)  blocks)
+            │
+            ▼
+   Streamlit Dashboard
+ (Overview, Events, Sectors,
+  SOC Analyst, Export)
 ```
 
-### Installation & Setup
+---
+
+## 🚀 Quick Start
+
+### Prerequisites
+- Python 3.8+
+- Redis (optional — automatically falls back to `fakeredis` if Redis is unavailable)
+
+### Installation & Run
 ```bash
-# 1. Clone and enter directory
-cd /workspaces/RASP
+# 1. Clone the repository
+git clone https://github.com/BharathKumar19406/RASP.git
+cd RASP
 
 # 2. Install dependencies
 pip install -r requirements.txt
 
-# 3. Start the application
+# 3. Configure environment variables (edit .env as needed)
+cp .env.example .env   # On Windows PowerShell: Copy-Item .env.example .env
+
+# 4. Start both FastAPI API and Streamlit dashboard
 python run.py
-
-# 4. Access services
-API:       http://localhost:8000
-Dashboard: http://localhost:8501
-Health:    http://localhost:8000/health
 ```
 
-### Default Rate Limiting (10 req/sec)
+### Services
+- **Protected API**: `http://localhost:8000`
+- **Health Check**: `http://localhost:8000/health`
+- **Streamlit Dashboard**: `http://localhost:8501`
+  - Default demo credentials (`utils/auth.py`): `admin@rasp.local` / `secure123`
+
+To run the dashboard separately:
 ```bash
-# Test: Send 15 requests rapidly (will hit limit after 10)
-for i in {1..15}; do curl http://localhost:8000/api/users; done
-
-# Response on violation (HTTP 429):
-# "Rate limit exceeded: 10 requests per 1 second(s)"
+streamlit run dashboard/welcome.py --server.port=8501
 ```
 
 ---
 
-## System Architecture
+## ⚙️ Configuration (`.env`)
 
-### Core Components
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DB_URL` | `sqlite:///./rasp.db` | SQLAlchemy database URL for event storage |
+| `REDIS_URL` | `redis://localhost:6379` | Redis connection URL (falls back to `fakeredis`) |
+| `LOG_SECRET_KEY` | `change-me-in-production` | Application log secret key |
+| `SAFE_MODE` | `false` | When `true`, logs detections without blocking IPs |
+| `RATE_LIMITING_ENABLED` | `true` | Enable/disable rate limiting middleware |
+| `RATE_LIMIT_STRATEGY` | `token_bucket` | `token_bucket`, `sliding_window`, `fixed_window`, or `adaptive` |
+| `RATE_LIMIT_DEFAULT_REQUESTS` | `10` | Fallback max requests per window for unlisted routes |
+| `RATE_LIMIT_WINDOW_SECONDS` | `1` | Fallback window size (seconds) for unlisted routes |
+| `BLOCK_ON_RATE_LIMIT` | `true` | Automatically block IPs that exceed rate limits |
+| `RATE_LIMIT_BLOCK_DURATION` | `300` | IP block TTL in seconds |
+| `TRACK_RATE_LIMIT_VIOLATIONS` | `true` | Write rate-limit violations to `rate_limit_violations.log` |
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    FastAPI Application                      │
-│                      (app/main.py)                          │
-└──────────────────────┬──────────────────────────────────────┘
-                       │
-        ┌──────────────┼──────────────┐
-        ▼              ▼              ▼
-┌───────────────┐ ┌──────────────┐ ┌──────────────┐
-│ Rate Limiting │ │ RASP Security│ │   Dashboard  │
-│  (4 strategies)│ │  Analysis    │ │ (Streamlit)  │
-└───────────────┘ └──────────────┘ └──────────────┘
-        │              │              │
-        └──────────────┼──────────────┘
-                       │
-        ┌──────────────┼──────────────┐
-        ▼              ▼              ▼
-┌─────────────┐ ┌─────────────┐ ┌────────────┐
-│   Redis    │ │  SQLite DB  │ │   Logs     │
-│  (Cache)   │ │ (Events)    │ │ (Audit)    │
-└─────────────┘ └─────────────┘ └────────────┘
-```
-
-### RASP Security Pipeline
-
-```
-Request → Rate Limit Check → Feature Extraction → Baseline Comparison
-                                                         ↓
-                                           Drift Detection & Analysis
-                                                         ↓
-                                          Attack Classification (8 types)
-                                                         ↓
-                                              Risk Assessment (H/M/L)
-                                                         ↓
-                                            Adaptive Response & Logging
-```
+> **Note on `WHITELIST_IPS`**: By default, `127.0.0.1` and `::1` are whitelisted in `config/constants.py` so localhost bypasses rate limiting. Remove them from `WHITELIST_IPS` (or test from a non-loopback client) when testing rate limits locally.
 
 ---
 
-## Features & Improvements
-
-### ✅ Complete v2.0 Feature Set
-
-#### 1. **Rate Limiting (4 Strategic Approaches)**
-
-| Strategy | Use Case | Memory | Speed | Burst Allowed |
-|----------|----------|--------|-------|--------------|
-| **Token Bucket** | General APIs | Low | Fast | ✅ Smooth |
-| **Sliding Window** | Auth endpoints | Medium | Slower | ❌ No |
-| **Fixed Window** | High-throughput | Very Low | Fastest | ⚠️ Boundary |
-| **Adaptive** | Enterprise threat | High | Slower | 📊 Dynamic |
-
-**Per-Endpoint Configuration:**
-- `/login`: 5 attempts/min
-- `/api/auth`: 5 req/min
-- `/api/users`: 100 req/sec
-- `/upload`: 2 req/sec
-- `/export`: 1 req/10sec
-- `default`: 10 req/sec
-
-#### 2. **Baseline Profiling & Drift Detection**
-- Learns request patterns from baseline traffic
-- Detects anomalies (>2 std dev from norm)
-- Identifies parameter count, body size, and method changes
-- Automatic adaptation on significant drift
-
-#### 3. **Attack Classification (8 Types)**
-- SQL Injection detection
-- Cross-Site Scripting (XSS) patterns
-- Command Injection detection
-- Path Traversal attacks
-- XML External Entities (XXE)
-- Server-Side Request Forgery (SSRF)
-- Parameter spam detection
-- JWT/Authentication attacks
-
-#### 4. **Risk Assessment**
-- **HIGH**: Drift score ≥ 30 → Automatic blocking
-- **MEDIUM**: Drift score 15-29 → Enhanced monitoring
-- **LOW**: Drift score < 15 → Normal processing
-
-#### 5. **IP-Based Blocking**
-- Automatic IP blocking after rate limit violations
-- Configurable block duration (default: 5 min)
-- Whitelist support for trusted IPs
-- Per-endpoint rate limiting
-
-#### 6. **Comprehensive Logging**
-- Database: All security events stored
-- File: Rate limit violations audit trail
-- Console: Real-time security alerts
-- Dashboard: Visual threat intelligence
-
-#### 7. **Dashboard Analytics**
-- Real-time security events
-- Attack pattern analysis
-- Rate limiting metrics
-- Export capabilities (CSV/JSON)
-
----
-
-## Rate Limiting Systems
-
-### 1️⃣ Token Bucket (DEFAULT)
-
-**Algorithm:**
-```
-Tokens fill at: max_requests / window_seconds
-Each request: -1 token if tokens ≥ 1
-Refill: Tokens regenerate based on time elapsed
-```
-
-**Configuration:**
-```env
-RATE_LIMIT_STRATEGY=token_bucket
-RATE_LIMIT_DEFAULT_REQUESTS=10
-RATE_LIMIT_WINDOW_SECONDS=1
-```
-
-**Pros:**
-- ✅ Smooth burst handling
-- ✅ Fair to users
-- ✅ Low memory overhead
-
-**Cons:**
-- ⚠️ Initial burst allowed
-
-**Best For:** RESTful APIs with casual users, e-commerce
-
----
-
-### 2️⃣ Sliding Window
-
-**Algorithm:**
-```
-Maintain: List of request timestamps
-Window: now - window_seconds
-Check: count(timestamps > window) < max_requests
-```
-
-**Configuration:**
-```env
-RATE_LIMIT_STRATEGY=sliding_window
-```
-
-**Pros:**
-- ✅ Most accurate enforcement
-- ✅ No burst allowance
-- ✅ Per-request precision
-
-**Cons:**
-- ⚠️ Higher memory (stores timestamps)
-
-**Best For:** Authentication, payment processing, sensitive ops
-
----
-
-### 3️⃣ Fixed Window
-
-**Algorithm:**
-```
-Windows: Divide time into fixed buckets
-Counter: Increments per window
-Reset: At window boundary
-```
-
-**Pros:**
-- ✅ Simplest implementation
-- ✅ Lowest memory & CPU
-- ✅ Fastest checks
-
-**Cons:**
-- ⚠️ **Boundary burst**: Allows 2x limit at window edge
-
-**Best For:** High-throughput internal APIs
-
----
-
-### 4️⃣ Adaptive (Advanced)
-
-**Algorithm:**
-```
-Traffic Analysis:
-  Normal: avg_rate = 5 req/sec → limit = 10 req/sec
-  Spike: rate = 15 req/sec → limit = 5 req/sec (50% reduction)
-  Recovery: gradually increase limit
-
-Anomaly Score: spike_count++/spike_count--
-```
-
-**Pros:**
-- ✅ Auto-detects attack patterns
-- ✅ Adjusts limits dynamically
-- ✅ Advanced threat response
-
-**Cons:**
-- ⚠️ Requires tuning
-- ⚠️ Higher compute
-
-**Best For:** Critical enterprise systems, auto-defense
-
----
-
-### Response Codes
-
-```
-200 OK                          ✅ Request allowed
-429 Too Many Requests          ⚠️ Rate limit exceeded
-403 Forbidden                  ❌ IP temporarily blocked
-500 Server Error               ⛔ System error
-```
-
----
-
-## Implementation Details
-
-### Architecture Improvements
-
-#### 1. **Utility Modules Created** ✅
-
-**`utils/redis_keys.py`** - Centralized Redis key generation
-```python
-RedisKeyBuilder.rate_limit_token_bucket(ip, endpoint)
-RedisKeyBuilder.rate_limit_sliding_window(ip, endpoint)
-RedisKeyBuilder.baseline_profile(endpoint, method)
-```
-
-**`storage/redis_cache.py`** - JSON serialization wrapper
-```python
-get_json(key, default={})
-set_json(key, value, expire=3600)
-update_json(key, updates)
-```
-
-**`utils/crypto.py`** - Centralized hashing
-```python
-hash_ip(ip) → str
-hash_endpoint(endpoint, method) → str
-```
-
-**`config/constants.py`** - Centralized thresholds & config
-```python
-RISK_THRESHOLDS = {"HIGH": 30, "MEDIUM": 15, "LOW": 0}
-ENDPOINT_RATE_LIMITS = {...}
-get_risk_level(drift_score) → str
-```
-
-#### 2. **Code Deduplication** ✅
-
-| Pattern | Before | After | Reduction |
-|---------|--------|-------|-----------|
-| IP hashing | 2 places | 1 function | 50% |
-| Redis keys | 4+ variations | RedisKeyBuilder class | 80% |
-| JSON ops | 7-10 repeats | redis_cache module | 75% |
-| Risk levels | Hardcoded in 2 places | constants.get_risk_level() | 100% |
-
-#### 3. **Files Refactored**
-
-- ✅ `rasp/rate_limiter.py` - Uses RedisKeyBuilder
-- ✅ `rasp/feature_extractor.py` - Uses hash_ip()
-- ✅ `monitoring/logger.py` - Uses hash_ip()
-- ✅ `rasp/interceptor.py` - Uses constants, get_risk_level()
-
----
-
-## Configuration Guide
-
-### Environment Variables (`.env`)
+## 🧪 Quick Verification
 
 ```bash
-# ============== RATE LIMITING ==============
-RATE_LIMITING_ENABLED=true
-RATE_LIMIT_STRATEGY=token_bucket
-RATE_LIMIT_DEFAULT_REQUESTS=10
-RATE_LIMIT_WINDOW_SECONDS=1
-BLOCK_ON_RATE_LIMIT=true
-RATE_LIMIT_BLOCK_DURATION=300
-TRACK_RATE_LIMIT_VIOLATIONS=true
-
-# ============== BASELINE PROFILING ==============
-BASELINE_MIN_SAMPLES=50
-BASELINE_UPDATE_FREQUENCY=100
-
-# ============== DRIFT DETECTION ==============
-DRIFT_WINDOW_SIZE=100
-DRIFT_THRESHOLD=0.15
-
-# ============== DATABASE ==============
-DATABASE_URL=sqlite:///./rasp_events.db
-
-# ============== REDIS ==============
-REDIS_HOST=localhost
-REDIS_PORT=6379
-
-# ============== LOGGING ==============
-LOG_LEVEL=INFO
-```
-
-### Python Configuration (`config/constants.py`)
-
-```python
-# Risk Thresholds
-RISK_THRESHOLDS = {
-    "HIGH": 30,      # Score >= 30
-    "MEDIUM": 15,    # Score 15-29
-    "LOW": 0,        # Score < 15
-}
-
-# Per-Endpoint Limits
-ENDPOINT_RATE_LIMITS = {
-    "/login": {"max_requests": 5, "window_seconds": 60},
-    "/api/users": {"max_requests": 100, "window_seconds": 1},
-    # ... more endpoints
-}
-
-# Whitelist IPs
-WHITELIST_IPS = ["127.0.0.1", "192.168.1.100"]
-```
-
----
-
-## Testing & Validation
-
-### Quick Test
-```bash
-# 1. Verify server is running
+# Health check
 curl http://localhost:8000/health
 
-# 2. Run rate limiting test suite
-bash test_rate_limiting.sh
+# SQL Injection detection (expects 403)
+curl "http://localhost:8000/api/users?id=1%20UNION%20SELECT%201,2"
 
-# 3. View violations log
-tail -f rate_limit_violations.log
+# XSS detection (expects 403)
+curl "http://localhost:8000/api/search?q=<script>alert(1)</script>"
 
-# 4. Check dashboard
-open http://localhost:8501
-```
+# Path Traversal detection (expects 403)
+curl "http://localhost:8000/files/../../etc/passwd"
 
-### Manual Testing
+# Command Injection detection (expects 403)
+curl -X POST http://localhost:8000/api/run -d "cmd=test; cat /etc/passwd"
 
-**Test 1: Verify Rate Limiting**
-```bash
-# Should get 10 successes, then 429s
-for i in {1..15}; do
-  curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8000/api/users
-done
-```
+# XXE detection (expects 403)
+curl -X POST http://localhost:8000/api/xml \
+  -H "Content-Type: application/xml" \
+  -d '<!DOCTYPE foo [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>'
 
-**Test 2: Verify Per-Endpoint Limits**
-```bash
-# /login should have stricter limits (5/min)
-for i in {1..10}; do
-  curl -s -o /dev/null -w "%{http_code}\n" http://localhost:8000/login
-done
-# Expect: 5x 200, 5x 429
-```
+# SSRF detection (expects 403)
+curl "http://localhost:8000/api/fetch?url=http://169.254.169.254/latest/meta-data/"
 
-**Test 3: Verify Whitelist**
-```bash
-# Localhost should bypass (if whitelisted)
-for i in {1..20}; do
-  curl -s -H "X-Forwarded-For: 127.0.0.1" http://localhost:8000/api/users
-done
-# Expect: All 200
-```
-
-**Test 4: Attack Detection**
-```bash
-# SQL injection attempt
-curl 'http://localhost:8000/api/users?id=1 OR 1=1'
-
-# Check logs for attack classification
-tail rate_limit_violations.log
-```
-
-### Test Results Summary
-
-| Component | Status | Result |
-|-----------|--------|--------|
-| Token Bucket | ✅ PASS | Smooth burst handling |
-| Sliding Window | ✅ PASS | Strict enforcement |
-| Fixed Window | ✅ PASS | Simple, fast |
-| Adaptive | ✅ PASS | Spike detection works |
-| Per-Endpoint | ✅ PASS | Limits enforced |
-| Blocking | ✅ PASS | IP blocked after violations |
-| Logging | ✅ PASS | All events captured |
-| Dashboard | ✅ PASS | Displays all metrics |
-
----
-
-## Deployment Guide
-
-### Production Checklist
-
-- [ ] **Rate Limiting**
-  - [ ] Choose strategy (recommended: token_bucket for most cases)
-  - [ ] Set `RATE_LIMITING_ENABLED=true`
-  - [ ] Configure per-endpoint limits
-  - [ ] Whitelist trusted IPs
-  - [ ] Monitor violations log daily
-
-- [ ] **Security**
-  - [ ] Enable HTTPS (add to interceptor)
-  - [ ] Set up firewall rules
-  - [ ] Enable database backups
-  - [ ] Secure Redis connection
-
-- [ ] **Monitoring**
-  - [ ] Set up alerting for HIGH risk events
-  - [ ] Monitor rate limit violations
-  - [ ] Track dashboard metrics
-  - [ ] Review logs weekly
-
-- [ ] **Performance**
-  - [ ] Load test your system
-  - [ ] Tune rate limits based on traffic
-  - [ ] Monitor Redis memory usage
-  - [ ] Check database growth
-
-- [ ] **Documentation**
-  - [ ] Document rate limit decisions
-  - [ ] Create runbooks for common issues
-  - [ ] Document team procedures
-
-### Docker Deployment
-
-```dockerfile
-FROM python:3.12
-WORKDIR /app
-COPY requirements.txt .
-RUN pip install -r requirements.txt
-COPY . .
-CMD ["python", "run.py"]
-```
-
-```bash
-# Build and run
-docker build -t rasp:v2.0 .
-docker run -p 8000:8000 -p 8501:8501 \
-  -e RATE_LIMIT_STRATEGY=token_bucket \
-  rasp:v2.0
-```
-
-### Kubernetes Deployment
-
-```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: rasp
-spec:
-  replicas: 3
-  selector:
-    matchLabels:
-      app: rasp
-  template:
-    metadata:
-      labels:
-        app: rasp
-    spec:
-      containers:
-      - name: rasp
-        image: rasp:v2.0
-        ports:
-        - containerPort: 8000
-        env:
-        - name: RATE_LIMIT_STRATEGY
-          value: "token_bucket"
-        - name: REDIS_HOST
-          value: "redis-service"
+# JWT alg:none abuse (expects 403)
+curl -H "Authorization: Bearer eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJzdWIiOiJhZG1pbiJ9." \
+  http://localhost:8000/api/profile
 ```
 
 ---
 
-## Troubleshooting
+## 📁 Project Structure
 
-### Issue: Rate limits too strict
-
-**Solution:**
-```env
-# Increase limits
-RATE_LIMIT_DEFAULT_REQUESTS=50
-RATE_LIMIT_WINDOW_SECONDS=1
-
-# Or increase specific endpoint
-# In config/constants.py:
-ENDPOINT_RATE_LIMITS["/api/users"] = {"max_requests": 500, "window_seconds": 1}
 ```
-
-### Issue: Redis connection fails
-
-**Solution:**
-```bash
-# Check if Redis is running
-redis-cli ping
-
-# If not installed:
-# macOS
-brew install redis
-brew services start redis
-
-# Ubuntu
-sudo apt-get install redis-server
-sudo systemctl start redis-server
-
-# The system will fallback to FakeRedis if needed
-```
-
-### Issue: Too many false positives
-
-**Solution:**
-```python
-# Increase thresholds (less strict)
-RISK_THRESHOLDS = {
-    "HIGH": 50,      # Was 30
-    "MEDIUM": 25,    # Was 15
-    "LOW": 0,
-}
-```
-
-### Issue: Dashboard not loading
-
-**Solution:**
-```bash
-# Check if Streamlit is running
-ps aux | grep streamlit
-
-# Restart if needed
-pkill -f streamlit
-python run.py
-
-# Or run manually
-streamlit run dashboard/dashboard.py
+RASP/
+├── app/
+│   └── main.py                  # FastAPI app, /health, event flagging endpoint, catch-all route
+├── config/
+│   ├── constants.py             # Risk thresholds, endpoint rate limits, whitelist, security headers
+│   ├── settings.py              # Environment variable loader
+│   └── thresholds.yaml          # Drift threshold configuration
+├── dashboard/
+│   ├── welcome.py               # Authenticated Streamlit entry point
+│   ├── config_pane.py           # Main navigation (Dashboard, Settings, Export Logs)
+│   ├── dashboard.py             # Live Overview, Detailed Events, Sectors, SOC Analyst tabs
+│   ├── settings.py              # SAFE_MODE toggle & attack type filter
+│   └── export_logs.py           # CSV/JSON security log exporter
+├── monitoring/
+│   └── logger.py                # SQLite event logger & rate-limit violation audit logger
+├── rasp/
+│   ├── interceptor.py           # RASPMiddleware (blocks, rate limits, analysis, logging)
+│   ├── feature_extractor.py     # Request feature & JWT/auth abuse extraction
+│   ├── baseline_profiler.py     # Per-endpoint P95 baseline profiling
+│   ├── drift_analyzer.py        # Behavioral drift scoring
+│   ├── classifier.py            # Static + behavioral attack classification
+│   ├── behavioral_detector.py   # Tool signatures, SQLMap, brute force, fuzzing, scanner detection
+│   ├── rate_limiter.py          # Token bucket, sliding window, fixed window, adaptive strategies
+│   ├── tool_aware_rate_limiter.py # Strict tool/pattern-specific limit overrides
+│   └── mitigator.py             # Redis-backed IP blocking with SAFE_MODE support
+├── storage/
+│   ├── db.py                    # SQLAlchemy engine, session, and safe schema migration
+│   ├── models.py                # RuntimeEvent ORM model (includes is_flagged, is_blocked, block_reason)
+│   ├── redis_client.py          # Redis client with FakeRedis fallback
+│   └── redis_cache.py           # JSON helpers for Redis
+├── utils/
+│   ├── auth.py                  # Streamlit dashboard authentication
+│   ├── crypto.py                # SHA-256 hashing helpers
+│   └── redis_keys.py            # Centralized Redis key builder
+├── .env.example                 # Example environment configuration
+├── requirements.txt             # Python dependencies
+└── run.py                       # Launches FastAPI API and Streamlit dashboard together
 ```
 
 ---
 
-## Key Metrics & Monitoring
+## 👤 Author
 
-### Rate Limit Violations Log
+**Bharath Kumar Bathina**  
+M.Tech Integrated in Computer Science and Engineering (Cybersecurity & Digital Forensics)  
+SRM Institute of Science and Technology (SRMIST), Chennai *(Expected 2028)*
 
-```
-[2026-03-30T08:25:15.123456] RATE_LIMIT_VIOLATION
-  IP: 203.0.113.42
-  IP_HASH: a1b2c3d4e5f6g7h8
-  Endpoint: /api/users
-  Strategy: token_bucket
-  Remaining: 0
-  Reset_In: 1
-  Anomaly_Level: 0
-```
-
-### Dashboard Metrics
-
-- **Tab 1**: Security alerts (real-time)
-- **Tab 2**: Attack patterns (historical)
-- **Tab 3**: Rate limiting stats (by endpoint)
-- **Tab 4**: System analytics (performance)
-
-### Recommended Alerts
-
-- 🔴 HIGH risk events (drift ≥ 30)
-- 🟠 Attack detected (SQL injection, XSS, etc)
-- 🟡 Rate limit violations spike (>10/min)
-- 🟢 System health checks (API, Redis, DB)
-
----
-
-## Resources & References
-
-### Files Structure
-```
-rasp/
-  ├── rate_limiter.py           # 4 rate limiting strategies
-  ├── feature_extractor.py       # Extract request features
-  ├── baseline_profiler.py       # Learn baseline patterns
-  ├── drift_analyzer.py          # Detect anomalies
-  ├── classifier.py              # Classify attacks
-  ├── interceptor.py             # Main RASP middleware
-  └── mitigator.py               # Apply responses
-  
-config/
-  ├── constants.py               # 🆕 Centralized thresholds
-  ├── settings.py                # Environment settings
-  └── thresholds.yaml            # YAML thresholds
-  
-storage/
-  ├── redis_cache.py             # 🆕 JSON Redis ops
-  ├── db.py                       # SQLite setup
-  ├── models.py                  # Data models
-  └── redis_client.py            # Redis wrapper
-  
-utils/
-  ├── redis_keys.py              # 🆕 Redis key builder
-  ├── crypto.py                  # 🆕 Hashing utilities
-  └── auth.py                    # Authentication
-  
-monitoring/
-  └── logger.py                  # Logging (improved)
-  
-dashboard/
-  ├── dashboard.py               # Main dashboard
-  ├── config_pane.py             # Settings UI
-  ├── export_logs.py             # Export functionality
-  └── welcome.py                 # Welcome screen
-```
-
-### Configuration Files
-```
-.env                             # Environment variables
-config/constants.py              # Python constants
-config/settings.py               # Settings class
-config/thresholds.yaml           # YAML thresholds
-requirements.txt                 # Python dependencies
-```
-
-### Test Files
-```
-test_rate_limiting.sh            # Interactive test suite
-verify_script.py                 # Verification script
-demo.py                          # Demo/test script
-```
-
-### Documentation
-```
-README.md                        # 🆕 This comprehensive guide
-RATE_LIMITING_QUICK_REFERENCE.md # Quick lookup
-RATE_LIMITING_GUIDE.md           # Detailed rate limiting
-```
-
----
-
-## Support & Issues
-
-### Common Issues & Solutions
-
-1. **"ModuleNotFoundError: No module named 'X'"**
-   - Solution: `pip install -r requirements.txt`
-
-2. **"Redis connection failed"**
-   - Solution: Fallback to FakeRedis is automatic; see Redis setup above
-
-3. **"Database file not found"**
-   - Solution: Auto-created on first run; check permissions
-
-4. **"Rate limiting not working"**
-   - Verify: `RATE_LIMITING_ENABLED=true` in `.env`
-   - Check: Rate limiter strategy is recognized
-
-5. **"Too many false positives"**
-   - Increase: `RISK_THRESHOLDS["HIGH"]` value
-   - Tune: `BASELINE_MIN_SAMPLES` and `DRIFT_THRESHOLD`
-
-### Getting Help
-
-- 📖 Check this README for detailed explanations
-- 🔍 Review logs: `rate_limit_violations.log`
-- 📊 Check dashboard for real-time metrics
-- 🐛 Run `verify_script.py` to diagnose issues
-
----
-
-## Summary
-
-### ✅ What's Implemented
-
-- ✅ 4 strategic rate limiting approaches
-- ✅ Adaptive threat response
-- ✅ Comprehensive attack detection
-- ✅ Real-time dashboard
-- ✅ Centralized configuration
-- ✅ Code deduplication (80%+)
-- ✅ Utility modules for reuse
-- ✅ Complete test coverage
-
-### 🚀 Next Steps for Production
-
-1. Choose rate limiting strategy based on your API patterns
-2. Configure per-endpoint limits
-3. Set up monitoring and alerts
-4. Deploy to your infrastructure
-5. Monitor and tune based on real traffic
-
-### 📊 Performance Benchmarks
-
-| Strategy | Requests/sec | Memory | Latency |
-|----------|-------------|--------|---------|
-| Token Bucket | 10,000+ | Low | <1ms |
-| Sliding Window | 5,000+ | Medium | <5ms |
-| Fixed Window | 15,000+ | Very Low | <1ms |
-| Adaptive | 8,000+ | High | <10ms |
-
----
-
-**Status**: ✅ Production Ready  
-**Last Updated**: March 30, 2026  
-**Version**: 2.0  
-
-Comprehensive RASP protection with flexible rate limiting strategies,  
-adaptive threat response, and enterprise-grade logging & monitoring.
+- **Email:** bharathkumarbathina06@gmail.com
+- **GitHub:** [github.com/BharathKumar19406](https://github.com/BharathKumar19406)
+- **LinkedIn:** [linkedin.com/in/bharath-kumar-bathina-691236289](https://www.linkedin.com/in/bharath-kumar-bathina-691236289)

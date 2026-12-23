@@ -1,16 +1,16 @@
 from config.settings import settings
 import redis
-import fakeredis
 
 _r = None
 def get_redis():
     global _r
     if _r is None:
         try:
-            _r = redis.from_url(settings.REDIS_URL)
+            _r = redis.from_url(settings.REDIS_URL, decode_responses=True)
             # Test connection
             _r.ping()
         except Exception as e:
             print(f"⚠️ Redis connection failed ({e}), using fake Redis for testing")
-            _r = fakeredis.FakeStrictRedis()
+            import fakeredis
+            _r = fakeredis.FakeStrictRedis(decode_responses=True)
     return _r

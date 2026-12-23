@@ -110,7 +110,7 @@ CONFIDENCE_LEVELS = {
 
 
 # ============================================================================
-# ADAPTATION & MITIGATIONP SETTINGS
+# ADAPTATION & MITIGATION SETTINGS
 # ============================================================================
 
 ADAPTATION_CONFIG = {
@@ -164,7 +164,7 @@ REDIS_CONFIG = {
 # ============================================================================
 
 DATABASE_CONFIG = {
-    "url": "sqlite:///./rasp_events.db",
+    "url": "sqlite:///./rasp.db",
     "echo": False,  # Set to True for SQL debugging
 }
 
@@ -200,13 +200,13 @@ SECURITY_HEADERS = {
 
 DETECTION_PATTERNS = {
     # SQL Injection patterns
-    "SQL_KEYWORDS": r"(?i)(union\s+select|or\s*=\s*1|drop\s+table|delete\s+from|insert\s+into)",
+    "SQL_KEYWORDS": r"(?i)(union\s+select|or\s+1\s*=\s*1|drop\s+table|delete\s+from|insert\s+into)",
     
     # XSS patterns
     "XSS_TAGS": r"(?i)(<script|javascript:|on\w+\s*=|<iframe)",
     
     # Command Injection patterns
-    "COMMAND_INJECTION": r"(;\s*cat\s|&&\s*id|[`$]\s*\(|\\|\s*ls)",
+    "COMMAND_INJECTION": r"(;\s*cat\s|&&\s*id|[`$]\s*\(|\|\s*ls)",
     
     # Path Traversal patterns
     "PATH_TRAVERSAL": r"(\.\./|\.\.\\|%2e%2e)",
