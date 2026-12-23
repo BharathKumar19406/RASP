@@ -19,9 +19,9 @@ def toggle_flag(event_id, new_status):
 def show_dashboard():
     header_col, refresh_col = st.columns([5, 1])
     with header_col:
-        st.subheader("🚨 Security Events & Request Analysis")
+        st.subheader("Security Events & Request Analysis")
     with refresh_col:
-        if st.button("🔄 Refresh", width="stretch"):
+        if st.button("Refresh", width="stretch"):
             st.rerun()
 
     db = SessionLocal()
@@ -34,7 +34,7 @@ def show_dashboard():
         st.info("No security events yet.")
         return
 
-    tab1, tab2, tab3, tab4 = st.tabs(["📊 Overview", "🔍 Detailed Events", "🎯 Request Sectors", "🛡️ SOC Analyst"])
+    tab1, tab2, tab3, tab4 = st.tabs(["Overview", "Detailed Events", "Request Sectors", "SOC Analyst"])
 
     with tab1:
         col1, col2, col3, col4, col5 = st.columns(5)
@@ -42,13 +42,13 @@ def show_dashboard():
             st.metric("Total Events", len(events))
         with col2:
             blocked_count = sum(1 for e in events if getattr(e, "is_blocked", False))
-            st.metric("⛔ Blocked Requests", blocked_count)
+            st.metric("Blocked Requests", blocked_count)
         with col3:
             high_risk = sum(1 for e in events if e.risk_level == "HIGH")
-            st.metric("🚨 High Risk", high_risk)
+            st.metric("High Risk", high_risk)
         with col4:
             adapted = sum(1 for e in events if e.adaptation_triggered)
-            st.metric("📈 Adapted", adapted)
+            st.metric("Adapted", adapted)
         with col5:
             unique_ips = len(set(e.ip_hash for e in events))
             st.metric("Unique IPs", unique_ips)
@@ -115,73 +115,52 @@ def show_dashboard():
             filtered_events = [e for e in filtered_events if getattr(e, "is_blocked", False)]
 
         for idx, event in enumerate(filtered_events):
-            blocked_tag = " | ⛔ BLOCKED" if getattr(event, "is_blocked", False) else ""
-            with st.expander(f"📌 {event.timestamp.strftime('%H:%M:%S')} | {event.attack_type}{blocked_tag} | {event.endpoint[:40]}", expanded=False):
+            blocked_tag = " | BLOCKED" if getattr(event, "is_blocked", False) else ""
+            with st.expander(f"{event.timestamp.strftime('%H:%M:%S')} | {event.attack_type}{blocked_tag} | {event.endpoint[:40]}", expanded=False):
                 col1, col2, col3 = st.columns(3)
 
                 with col1:
-                    st.write("**⏱️ Time**")
+                    st.write("**Time**")
                     st.write(event.timestamp.strftime('%Y-%m-%d %H:%M:%S UTC'))
-                    st.write("**🔗 Endpoint**")
+                    st.write("**Endpoint**")
                     st.code(event.endpoint, language="text")
-                    st.write("**🔄 Method**")
+                    st.write("**Method**")
                     st.write(event.method)
 
                 with col2:
-                    st.write("**📊 Risk Level**")
-                    risk_color = {"LOW": "🟢", "MEDIUM": "🟡", "HIGH": "🔴"}
-                    st.write(f"{risk_color.get(event.risk_level, '⚪')} {event.risk_level}")
+                    st.write("**Risk Level**")
+                    st.write(f"{event.risk_level}")
                     if getattr(event, "is_blocked", False):
-                        st.write(f"**⛔ Blocked:** {getattr(event, 'block_reason', '') or 'Policy violation'}")
-                    flag_status = "🚩 Flagged" if hasattr(event, 'is_flagged') and event.is_flagged else ""
+                        st.write(f"**Blocked:** {getattr(event, 'block_reason', '') or 'Policy violation'}")
+                    flag_status = "Flagged" if hasattr(event, 'is_flagged') and event.is_flagged else ""
                     if flag_status:
                         st.write(f"**{flag_status}**")
-                    st.write("**🎯 Drift Score**")
+                    st.write("**Drift Score**")
                     st.write(f"{event.drift_score:.1f}")
-                    st.write("**🔐 Confidence**")
+                    st.write("**Confidence**")
                     st.write(f"{event.attack_confidence:.0%}")
 
                 with col3:
-                    st.write("**🌐 IP Hash**")
+                    st.write("**IP Hash**")
                     st.code(event.ip_hash[:12], language="text")
-                    st.write("**📦 Body Size**")
+                    st.write("**Body Size**")
                     st.write(f"{event.body_size} bytes")
-                    st.write("**📋 Parameters**")
+                    st.write("**Parameters**")
                     st.write(f"{event.param_count} params")
 
                 st.divider()
 
-                st.write("### 🚨 Attack Analysis")
+                st.write("### Attack Analysis")
                 col1, col2 = st.columns([1, 2])
                 with col1:
                     st.write("**Category**")
-                    category_badges = {
-                        "SQL_INJECTION": "🔴",
-                        "SQLMAP_ATTACK": "🔴",
-                        "XSS": "🟠",
-                        "PATH_TRAVERSAL": "🟡",
-                        "SSRF": "🔵",
-                        "COMMAND_INJECTION": "🔴",
-                        "XXE": "🟣",
-                        "JWT_AUTH_ABUSE": "🔴",
-                        "PARAMETER_SPAM": "🟠",
-                        "PAYLOAD_FLOODING": "🔴",
-                        "BRUTE_FORCE": "🔴",
-                        "FUZZING": "🟠",
-                        "SCANNER": "🟡",
-                        "CREDENTIAL_STUFFING": "🔴",
-                        "RATE_LIMIT": "⛔",
-                        "BLOCKED_IP": "⛔",
-                        "BEHAVIORAL_ANOMALY": "⚪"
-                    }
-                    badge = category_badges.get(event.attack_category, "⚪")
-                    st.write(f"{badge} {event.attack_category.replace('_', ' ')}")
+                    st.write(event.attack_category.replace('_', ' '))
 
                     st.write("**Evidence**")
                     import json
                     evidence = json.loads(event.attack_evidence) if event.attack_evidence else []
                     for ev in evidence:
-                        st.write(f"• {ev}")
+                        st.write(f"- {ev}")
 
                 with col2:
                     st.write("**Description**")
@@ -190,18 +169,18 @@ def show_dashboard():
                 st.divider()
 
                 if event.request_sample:
-                    st.write("### 📄 Request Sample")
+                    st.write("### Request Sample")
                     st.code(event.request_sample[:500], language="json")
 
                 if event.adaptation_triggered or event.baseline_before is not None:
-                    st.write("### 📈 Baseline Adaptation")
+                    st.write("### Baseline Adaptation")
                     col1, col2, col3 = st.columns(3)
                     with col1:
                         st.metric("Before", f"{event.baseline_before:.0f}" if event.baseline_before else "N/A")
                     with col2:
                         st.metric("After", f"{event.baseline_after:.0f}" if event.baseline_after else "N/A")
                     with col3:
-                        adapted_badge = "✅ Adapted" if event.adaptation_triggered else "⏸️ Not Adapted"
+                        adapted_badge = "Adapted" if event.adaptation_triggered else "Not Adapted"
                         st.write(f"**Status**: {adapted_badge}")
 
     with tab3:
@@ -241,10 +220,10 @@ def show_dashboard():
                 st.metric("Events", len(sector_list))
 
                 high_risk_count = sum(1 for e in sector_list if e.risk_level == "HIGH")
-                st.write(f"🔴 High Risk: {high_risk_count}")
+                st.write(f"High Risk: {high_risk_count}")
 
                 avg_confidence = sum(e.attack_confidence for e in sector_list) / len(sector_list)
-                st.write(f"📊 Avg Confidence: {avg_confidence:.0%}")
+                st.write(f"Avg Confidence: {avg_confidence:.0%}")
 
         st.divider()
 
@@ -257,7 +236,7 @@ def show_dashboard():
         st.plotly_chart(fig, width='stretch')
 
     with tab4:
-        st.write("### 🛡️ SOC Analyst Console")
+        st.write("### SOC Analyst Console")
         st.write("Triage and manage flagged requests for further investigation.")
 
         flagged_events = [e for e in events if getattr(e, 'is_flagged', False)]
@@ -265,9 +244,9 @@ def show_dashboard():
 
         col_f, col_u = st.columns(2)
         with col_f:
-            st.subheader(f"🚩 Flagged for Triage ({len(flagged_events)})")
+            st.subheader(f"Flagged for Triage ({len(flagged_events)})")
             for e in flagged_events:
-                with st.expander(f"🚩 {e.timestamp.strftime('%H:%M:%S')} | {e.attack_type}", expanded=False):
+                with st.expander(f"{e.timestamp.strftime('%H:%M:%S')} | {e.attack_type}", expanded=False):
                     st.write(f"**Endpoint:** {e.endpoint}")
                     st.write(f"**IP:** {e.ip_hash}")
                     st.write(f"**Risk Level:** {e.risk_level}")
@@ -276,9 +255,9 @@ def show_dashboard():
                         st.rerun()
 
         with col_u:
-            st.subheader(f"⚠️ High/Medium Risk to Review ({len(unflagged_events)})")
+            st.subheader(f"High/Medium Risk to Review ({len(unflagged_events)})")
             for e in unflagged_events[:20]:
-                with st.expander(f"⚠️ {e.timestamp.strftime('%H:%M:%S')} | {e.attack_type}", expanded=False):
+                with st.expander(f"{e.timestamp.strftime('%H:%M:%S')} | {e.attack_type}", expanded=False):
                     st.write(f"**Endpoint:** {e.endpoint}")
                     st.write(f"**IP:** {e.ip_hash}")
                     st.write(f"**Risk Level:** {e.risk_level}")

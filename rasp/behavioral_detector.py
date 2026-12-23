@@ -318,7 +318,7 @@ class BehavioralAttackDetector:
                 "rate_multiplier": f"{rate_multiplier:.1f}x",
                 "current_rate": f"{current_rate:.2f} req/sec",
                 "baseline": f"{baseline_rate:.2f} req/sec",
-                "description": f"Rate anomaly detected: {rate_multiplier:.1f}x increase from baseline ({baseline_rate:.2f} → {current_rate:.2f} req/sec)"
+                "description": f"Rate anomaly detected: {rate_multiplier:.1f}x increase from baseline ({baseline_rate:.2f} to {current_rate:.2f} req/sec)"
             }
 
         return {"detected": False}

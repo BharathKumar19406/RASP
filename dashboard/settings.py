@@ -13,7 +13,7 @@ def get_unique_attack_types():
         db.close()
 
 def show_settings():
-    st.subheader("🔧 System Settings")
+    st.subheader("System Settings")
     safe_mode = st.toggle("Safe Mode", value=settings.SAFE_MODE)
     if safe_mode != settings.SAFE_MODE:
         with open(".env", "r") as f:
@@ -24,9 +24,9 @@ def show_settings():
                     f.write(f"SAFE_MODE={'true' if safe_mode else 'false'}\n")
                 else:
                     f.write(line)
-        st.success("✅ Safe Mode updated. Restart app to apply.")
+        st.success("Safe Mode updated. Restart app to apply.")
 
-    st.subheader("🔍 Attack Type Filtering")
+    st.subheader("Attack Type Filtering")
     attack_types = ["All"] + get_unique_attack_types()
     selected = st.selectbox("Filter events by attack type", attack_types)
     st.session_state.selected_attack_type = selected
