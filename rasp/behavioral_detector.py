@@ -84,6 +84,7 @@ class BehavioralAttackDetector:
                 return {
                     "detected": True,
                     "type": f"{tool.upper()} Detection",
+                    "category": "ATTACK_TOOL",
                     "tool": tool,
                     "confidence": 0.95,
                     "risk_level": config["risk_level"],
@@ -97,6 +98,7 @@ class BehavioralAttackDetector:
                         return {
                             "detected": True,
                             "type": f"{tool.upper()} Detection",
+                            "category": "ATTACK_TOOL",
                             "tool": tool,
                             "confidence": 0.90,
                             "risk_level": config["risk_level"],

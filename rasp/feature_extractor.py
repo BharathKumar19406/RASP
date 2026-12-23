@@ -76,6 +76,15 @@ def _analyze_jwt_auth(auth_header: str, full_request_text: str) -> tuple[bool, b
 
     return has_jwt, bool(reasons), reasons
 
+def _fully_unquote(value: str, max_rounds: int = 3) -> str:
+    current = value
+    for _ in range(max_rounds):
+        decoded = unquote_plus(current)
+        if decoded == current:
+            break
+        current = decoded
+    return current
+
 def extract_features(request: Request, body: str) -> RequestFeatures:
     endpoint = request.url.path
     method = request.method
@@ -87,19 +96,20 @@ def extract_features(request: Request, body: str) -> RequestFeatures:
     body_size = len(body)
     param_count = len(request.query_params)
 
-    decoded_path = unquote_plus(endpoint)
-    decoded_query = unquote_plus(request.url.query)
-    full_request_text = f"{endpoint} {decoded_path} ?{request.url.query} ?{decoded_query} {body}"
+    decoded_path = _fully_unquote(endpoint)
+    decoded_query = _fully_unquote(request.url.query)
+    decoded_body = _fully_unquote(body)
+    full_request_text = f"{endpoint} {decoded_path} ?{request.url.query} ?{decoded_query} {body} {decoded_body}"
 
-    has_sql = bool(re.search(r"(?i)(union\s+select|or\s+1\s*=\s*1|' OR '|\-\-)", full_request_text))
-    has_xss = bool(re.search(r"<script|javascript:|alert\(|onerror=|onload=", full_request_text, re.IGNORECASE))
+    has_sql = bool(re.search(r"(?i)(union\s+select|or\s+1\s*=\s*1|' OR '|drop\s+table|delete\s+from|insert\s+into|sleep\(|benchmark\(|(?:'|\"|\)|\d|\s|;)--(?:\s|$)|'--)", full_request_text))
+    has_xss = bool(re.search(r"<script|<iframe|javascript:|alert\(|<[^>]*\bon\w+\s*=", full_request_text, re.IGNORECASE))
     has_path_traversal = bool(re.search(r"\.\./|\.\.\\|/etc/passwd|/etc/shadow|windows/system32|boot\.ini", full_request_text, re.IGNORECASE))
-    has_ssr = bool(re.search(r"127\.0\.0\.1|localhost|169\.254\.169\.254|metadata\.google\.internal", full_request_text, re.IGNORECASE))
+    has_ssr = bool(re.search(r"127\.0\.0\.1|localhost|169\.254\.169\.254|metadata\.google\.internal|\[::1\]|0\.0\.0\.0|\b2130706433\b|0x7f000001", full_request_text, re.IGNORECASE))
     has_cmd_injection = bool(
         re.search(
-            r"(;\s*(cat|ls|id|whoami|uname|curl|wget|bash|sh)\b"
-            r"|&&\s*(cat|ls|id|whoami|uname|curl|wget|bash|sh)\b"
-            r"|\|\s*(cat|ls|id|whoami|uname|bash|sh)\b"
+            r"(;\s*(cat|ls|id|whoami|uname|curl|wget|bash|sh|nc|netcat|ncat|python|perl|php|rm|chmod|powershell|cmd)\b"
+            r"|&&\s*(cat|ls|id|whoami|uname|curl|wget|bash|sh|nc|netcat|ncat|python|perl|php|rm|chmod|powershell|cmd)\b"
+            r"|\|\s*(cat|ls|id|whoami|uname|curl|wget|bash|sh|nc|netcat|ncat|python|perl|php|rm|chmod|powershell|cmd)\b"
             r"|\$\([^)]+\)|`[^`]+`)",
             full_request_text,
             re.IGNORECASE,

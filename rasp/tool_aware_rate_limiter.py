@@ -18,7 +18,7 @@ class ToolAwareRateLimiter:
             "risk_level": "CRITICAL"
         },
         "ffuf": {
-            "user_agent": r"(?i)(ffuf|fuzz)",
+            "user_agent": r"(?i)\bffuf\b",
             "patterns": ["ffuf"],
             "requests_per_min": 2,
             "risk_level": "CRITICAL"
