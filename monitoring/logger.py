@@ -70,22 +70,27 @@ def log_event(
         db.add(event)
         db.commit()
     except Exception as e:
-        print(f"Logger error: {e}")
+        print(f"⚠️ Logger error: {e}")
     finally:
         db.close()
 
 def log_rate_limit_violation(ip: str, endpoint: str, rate_info: dict):
     ip_hash = hash_ip(ip)
 
-    print(
-        f"RATE LIMIT VIOLATION DETECTED | "
-        f"IP Hash: {ip_hash} | "
-        f"Endpoint: {endpoint} | "
-        f"Strategy: {rate_info.get('strategy', 'unknown')} | "
-        f"Remaining: {rate_info.get('remaining', 0)} | "
-        f"Reset In: {rate_info.get('reset_in', 'N/A')}s | "
-        f"Timestamp: {datetime.now().isoformat()}"
-    )
+    print(f"""
+╔════════════════════════════════════════════════════════════╗
+║              🚨 RATE LIMIT VIOLATION DETECTED              ║
+╠════════════════════════════════════════════════════════════╣
+║                                                            ║
+║  IP Hash:         {ip_hash}
+║  Endpoint:        {endpoint}
+║  Strategy:        {rate_info.get('strategy', 'unknown')}
+║  Remaining:       {rate_info.get('remaining', 0)}
+║  Reset In:        {rate_info.get('reset_in', 'N/A')} seconds
+║  Timestamp:       {datetime.now().isoformat()}
+║                                                            ║
+╚════════════════════════════════════════════════════════════╝
+    """)
 
     try:
         with open(VIOLATION_LOG_PATH, "a", encoding="utf-8") as f:
@@ -100,4 +105,4 @@ def log_rate_limit_violation(ip: str, endpoint: str, rate_info: dict):
   Anomaly_Level: {rate_info.get('anomaly_level', 0)}
 ---\n""")
     except Exception as e:
-        print(f"Error logging rate limit violation: {e}")
+        print(f"⚠️ Error logging rate limit violation: {e}")

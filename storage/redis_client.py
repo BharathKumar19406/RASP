@@ -10,7 +10,7 @@ def get_redis():
 
             _r.ping()
         except Exception as e:
-            print(f"Redis connection failed ({e}), using fake Redis for testing")
+            print(f"⚠️ Redis connection failed ({e}), using fake Redis for testing")
             import fakeredis
             _r = fakeredis.FakeStrictRedis(decode_responses=True)
     return _r

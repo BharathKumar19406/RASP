@@ -10,7 +10,7 @@ def get_json(key: str, default: Optional[Dict[str, Any]] = None) -> Dict[str, An
             return json.loads(data)
         return default or {}
     except Exception as e:
-        print(f"Error retrieving JSON from Redis: {e}")
+        print(f"⚠️ Error retrieving JSON from Redis: {e}")
         return default or {}
 
 def set_json(key: str, value: Dict[str, Any], expire: Optional[int] = None) -> bool:
@@ -22,7 +22,7 @@ def set_json(key: str, value: Dict[str, Any], expire: Optional[int] = None) -> b
             r.expire(key, expire)
         return True
     except Exception as e:
-        print(f"Error storing JSON in Redis: {e}")
+        print(f"⚠️ Error storing JSON in Redis: {e}")
         return False
 
 def update_json(key: str, updates: Dict[str, Any], expire: Optional[int] = None) -> Dict[str, Any]:
@@ -33,7 +33,7 @@ def update_json(key: str, updates: Dict[str, Any], expire: Optional[int] = None)
         set_json(key, existing, expire)
         return existing
     except Exception as e:
-        print(f"Error updating JSON in Redis: {e}")
+        print(f"⚠️ Error updating JSON in Redis: {e}")
         return updates
 
 def delete_json(key: str) -> bool:
@@ -42,7 +42,7 @@ def delete_json(key: str) -> bool:
         r.delete(key)
         return True
     except Exception as e:
-        print(f"Error deleting JSON from Redis: {e}")
+        print(f"⚠️ Error deleting JSON from Redis: {e}")
         return False
 
 def exists_json(key: str) -> bool:
@@ -50,7 +50,7 @@ def exists_json(key: str) -> bool:
         r = get_redis()
         return r.exists(key) > 0
     except Exception as e:
-        print(f"Error checking Redis key: {e}")
+        print(f"⚠️ Error checking Redis key: {e}")
         return False
 
 def batch_get_json(keys: list) -> Dict[str, Dict[str, Any]]:
@@ -66,5 +66,5 @@ def batch_get_json(keys: list) -> Dict[str, Dict[str, Any]]:
             for key, result in zip(keys, results)
         }
     except Exception as e:
-        print(f"Error batch retrieving JSON from Redis: {e}")
+        print(f"⚠️ Error batch retrieving JSON from Redis: {e}")
         return {key: {} for key in keys}

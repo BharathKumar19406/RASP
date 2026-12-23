@@ -160,7 +160,7 @@ class RASPMiddleware(BaseHTTPMiddleware):
                 return Response(f"Request blocked: {block_reason}", status_code=403)
 
         except Exception as e:
-            print(f"RASP ERROR: {e}")
+            print(f"⚠️ RASP ERROR: {e}")
             traceback.print_exc()
 
         return await call_next(request)
