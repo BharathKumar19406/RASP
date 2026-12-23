@@ -7,7 +7,7 @@ def get_redis():
     if _r is None:
         try:
             _r = redis.from_url(settings.REDIS_URL, decode_responses=True)
-            # Test connection
+
             _r.ping()
         except Exception as e:
             print(f"⚠️ Redis connection failed ({e}), using fake Redis for testing")

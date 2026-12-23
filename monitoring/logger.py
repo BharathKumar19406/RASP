@@ -10,7 +10,6 @@ from utils.crypto import hash_ip
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VIOLATION_LOG_PATH = os.path.join(PROJECT_ROOT, VIOLATION_LOG_CONFIG["file"])
 
-
 def log_event(
     features,
     drift_score,
@@ -21,32 +20,29 @@ def log_event(
     is_blocked: bool = False,
     block_reason: str = "",
 ):
-    """Log security event with detailed information"""
     db = SessionLocal()
     try:
         adaptation_triggered = False
         baseline_before = None
         baseline_after = None
-        
+
         if adaptation_info:
             baseline_before = adaptation_info.get("baseline_before")
             baseline_after = adaptation_info.get("baseline_after")
             adaptation_triggered = adaptation_info.get("adapted", False)
-        
-        # Use the highest risk between behavioral analysis and static pattern detection
+
         static_risk = attack.get("risk_level", "LOW")
         risk_priority = {"CRITICAL": 3, "HIGH": 2, "MEDIUM": 1, "LOW": 0}
-        
-        # Determine highest risk
+
         current_risk_val = risk_priority.get(risk_level, 0)
         static_risk_val = risk_priority.get(static_risk, 0)
-        
+
         final_risk = risk_level
         if static_risk_val > current_risk_val:
             final_risk = static_risk
             if final_risk == "CRITICAL":
                 final_risk = "HIGH"
-            
+
         event = RuntimeEvent(
             id=str(uuid.uuid4()),
             ip_hash=features.ip_hash,
@@ -78,11 +74,9 @@ def log_event(
     finally:
         db.close()
 
-
 def log_rate_limit_violation(ip: str, endpoint: str, rate_info: dict):
-    """Log rate limit violations"""
     ip_hash = hash_ip(ip)
-    
+
     print(f"""
 ╔════════════════════════════════════════════════════════════╗
 ║              🚨 RATE LIMIT VIOLATION DETECTED              ║
@@ -97,8 +91,7 @@ def log_rate_limit_violation(ip: str, endpoint: str, rate_info: dict):
 ║                                                            ║
 ╚════════════════════════════════════════════════════════════╝
     """)
-    
-    # Log to file for audit trail
+
     try:
         with open(VIOLATION_LOG_PATH, "a", encoding="utf-8") as f:
             f.write(f"""

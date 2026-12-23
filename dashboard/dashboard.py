@@ -23,7 +23,7 @@ def show_dashboard():
     with refresh_col:
         if st.button("🔄 Refresh", width="stretch"):
             st.rerun()
-    
+
     db = SessionLocal()
     try:
         events = db.query(RuntimeEvent).order_by(RuntimeEvent.timestamp.desc()).limit(100).all()
@@ -34,10 +34,8 @@ def show_dashboard():
         st.info("No security events yet.")
         return
 
-    # ==================== TABS ====================
     tab1, tab2, tab3, tab4 = st.tabs(["📊 Overview", "🔍 Detailed Events", "🎯 Request Sectors", "🛡️ SOC Analyst"])
-    
-    # ==================== TAB 1: OVERVIEW ====================
+
     with tab1:
         col1, col2, col3, col4, col5 = st.columns(5)
         with col1:
@@ -54,45 +52,41 @@ def show_dashboard():
         with col5:
             unique_ips = len(set(e.ip_hash for e in events))
             st.metric("Unique IPs", unique_ips)
-        
+
         st.divider()
-        
+
         col1, col2 = st.columns(2)
-        
-        # Risk Level Distribution
+
         with col1:
             df_risk = pd.DataFrame([{
                 "Risk": e.risk_level,
                 "Count": 1
             } for e in events])
             df_risk_agg = df_risk.groupby("Risk").size().reset_index(name="Count")
-            
+
             risk_order = {"LOW": 0, "MEDIUM": 1, "HIGH": 2}
             df_risk_agg["order"] = df_risk_agg["Risk"].map(risk_order)
             df_risk_agg = df_risk_agg.sort_values("order").drop("order", axis=1)
-            
+
             fig1 = px.bar(df_risk_agg, x="Risk", y="Count", color="Risk",
                          color_discrete_map={"LOW": "#2E8B57", "MEDIUM": "#FFA500", "HIGH": "#DC143C"},
                          title="Risk Level Distribution")
             st.plotly_chart(fig1, width='stretch')
-        
-        # Attack Types
+
         with col2:
             df_attacks = pd.DataFrame([{
                 "Attack": e.attack_type,
                 "Count": 1
             } for e in events])
             df_attacks_agg = df_attacks.groupby("Attack").size().reset_index(name="Count").sort_values("Count", ascending=False).head(10)
-            
+
             fig2 = px.bar(df_attacks_agg, x="Count", y="Attack", orientation="h",
                          title="Top Attack Types", color="Count", color_continuous_scale="Reds")
             st.plotly_chart(fig2, width='stretch')
-    
-    # ==================== TAB 2: DETAILED EVENTS ====================
+
     with tab2:
         st.write("### Request Details with Full Context")
-        
-        # Filter options
+
         col1, col2, col3, col4 = st.columns(4)
         with col1:
             selected_risk = st.multiselect("Risk Level", ["LOW", "MEDIUM", "HIGH"], default=["LOW", "MEDIUM", "HIGH"], key="risk_filter_tab2")
@@ -102,8 +96,7 @@ def show_dashboard():
             timerange = st.radio("Time Range", ["Last Hour", "Last Day", "All"], horizontal=True, key="time_tab2")
         with col4:
             blocked_only = st.checkbox("Blocked Only", value=False, key="blocked_only_tab2")
-        
-        # Filter events
+
         filtered_events = events
         if timerange == "Last Hour":
             cutoff = datetime.utcnow() - timedelta(hours=1)
@@ -111,22 +104,21 @@ def show_dashboard():
         elif timerange == "Last Day":
             cutoff = datetime.utcnow() - timedelta(days=1)
             filtered_events = [e for e in filtered_events if e.timestamp >= cutoff]
-        
+
         if selected_risk:
             filtered_events = [e for e in filtered_events if e.risk_level in selected_risk]
-        
+
         if selected_attacks:
             filtered_events = [e for e in filtered_events if e.attack_type in selected_attacks]
 
         if blocked_only:
             filtered_events = [e for e in filtered_events if getattr(e, "is_blocked", False)]
-        
-        # Display detailed events
+
         for idx, event in enumerate(filtered_events):
             blocked_tag = " | ⛔ BLOCKED" if getattr(event, "is_blocked", False) else ""
             with st.expander(f"📌 {event.timestamp.strftime('%H:%M:%S')} | {event.attack_type}{blocked_tag} | {event.endpoint[:40]}", expanded=False):
                 col1, col2, col3 = st.columns(3)
-                
+
                 with col1:
                     st.write("**⏱️ Time**")
                     st.write(event.timestamp.strftime('%Y-%m-%d %H:%M:%S UTC'))
@@ -134,7 +126,7 @@ def show_dashboard():
                     st.code(event.endpoint, language="text")
                     st.write("**🔄 Method**")
                     st.write(event.method)
-                
+
                 with col2:
                     st.write("**📊 Risk Level**")
                     risk_color = {"LOW": "🟢", "MEDIUM": "🟡", "HIGH": "🔴"}
@@ -148,7 +140,7 @@ def show_dashboard():
                     st.write(f"{event.drift_score:.1f}")
                     st.write("**🔐 Confidence**")
                     st.write(f"{event.attack_confidence:.0%}")
-                
+
                 with col3:
                     st.write("**🌐 IP Hash**")
                     st.code(event.ip_hash[:12], language="text")
@@ -156,10 +148,9 @@ def show_dashboard():
                     st.write(f"{event.body_size} bytes")
                     st.write("**📋 Parameters**")
                     st.write(f"{event.param_count} params")
-                
+
                 st.divider()
-                
-                # Attack Details Section
+
                 st.write("### 🚨 Attack Analysis")
                 col1, col2 = st.columns([1, 2])
                 with col1:
@@ -185,25 +176,23 @@ def show_dashboard():
                     }
                     badge = category_badges.get(event.attack_category, "⚪")
                     st.write(f"{badge} {event.attack_category.replace('_', ' ')}")
-                    
+
                     st.write("**Evidence**")
                     import json
                     evidence = json.loads(event.attack_evidence) if event.attack_evidence else []
                     for ev in evidence:
                         st.write(f"• {ev}")
-                
+
                 with col2:
                     st.write("**Description**")
                     st.write(event.attack_description if event.attack_description else "No description available")
-                
+
                 st.divider()
-                
-                # Request Sample
+
                 if event.request_sample:
                     st.write("### 📄 Request Sample")
                     st.code(event.request_sample[:500], language="json")
-                
-                # Adaptation Info
+
                 if event.adaptation_triggered or event.baseline_before is not None:
                     st.write("### 📈 Baseline Adaptation")
                     col1, col2, col3 = st.columns(3)
@@ -214,12 +203,10 @@ def show_dashboard():
                     with col3:
                         adapted_badge = "✅ Adapted" if event.adaptation_triggered else "⏸️ Not Adapted"
                         st.write(f"**Status**: {adapted_badge}")
-    
-    # ==================== TAB 3: REQUEST SECTORS ====================
+
     with tab3:
         st.write("### Request Categorization by Sector")
-        
-        # Create sector breakdown
+
         sectors_map = {
             "SQL_INJECTION": "Database Attack",
             "SQLMAP_ATTACK": "Database Attack",
@@ -239,47 +226,43 @@ def show_dashboard():
             "BLOCKED_IP": "Rate Limit / Block",
             "BEHAVIORAL_ANOMALY": "Behavioral Anomaly"
         }
-        
+
         sector_events = {}
         for event in events:
             sector = sectors_map.get(event.attack_category, "Unknown")
             if sector not in sector_events:
                 sector_events[sector] = []
             sector_events[sector].append(event)
-        
-        # Display sectors in columns
+
         cols = st.columns(3)
         for idx, (sector, sector_list) in enumerate(sorted(sector_events.items())):
             with cols[idx % 3]:
                 st.write(f"### {sector}")
                 st.metric("Events", len(sector_list))
-                
+
                 high_risk_count = sum(1 for e in sector_list if e.risk_level == "HIGH")
                 st.write(f"🔴 High Risk: {high_risk_count}")
-                
+
                 avg_confidence = sum(e.attack_confidence for e in sector_list) / len(sector_list)
                 st.write(f"📊 Avg Confidence: {avg_confidence:.0%}")
-        
+
         st.divider()
-        
-        # Sector comparison chart
+
         sector_df = pd.DataFrame([
             {"Sector": sectors_map.get(e.attack_category, "Unknown"), "Count": 1} for e in events
         ])
         sector_agg = sector_df.groupby("Sector").size().reset_index(name="Count").sort_values("Count", ascending=False)
-        
+
         fig = px.pie(sector_agg, names="Sector", values="Count", title="Events by Request Sector")
         st.plotly_chart(fig, width='stretch')
-    
 
-    # ==================== TAB 4: SOC ANALYST CONSOLE ====================
     with tab4:
         st.write("### 🛡️ SOC Analyst Console")
         st.write("Triage and manage flagged requests for further investigation.")
-        
+
         flagged_events = [e for e in events if getattr(e, 'is_flagged', False)]
         unflagged_events = [e for e in events if not getattr(e, 'is_flagged', False) and getattr(e, 'risk_level', '') in ["MEDIUM", "HIGH"]]
-        
+
         col_f, col_u = st.columns(2)
         with col_f:
             st.subheader(f"🚩 Flagged for Triage ({len(flagged_events)})")

@@ -27,16 +27,12 @@ class RequestFeatures:
     has_jwt_abuse: bool = False
     jwt_abuse_reasons: List[str] = field(default_factory=list)
 
-
 def _decode_jwt_segment(segment: str):
-    """Safely decode a base64url-encoded JWT segment into JSON."""
     padded = segment + "=" * (-len(segment) % 4)
     decoded = base64.urlsafe_b64decode(padded.encode("ascii"))
     return json.loads(decoded.decode("utf-8"))
 
-
 def _analyze_jwt_auth(auth_header: str, full_request_text: str) -> tuple[bool, bool, List[str]]:
-    """Inspect Authorization header and request payload for JWT/auth abuse."""
     reasons: List[str] = []
     has_jwt = False
 
@@ -80,7 +76,6 @@ def _analyze_jwt_auth(auth_header: str, full_request_text: str) -> tuple[bool, b
 
     return has_jwt, bool(reasons), reasons
 
-
 def extract_features(request: Request, body: str) -> RequestFeatures:
     endpoint = request.url.path
     method = request.method
@@ -92,7 +87,6 @@ def extract_features(request: Request, body: str) -> RequestFeatures:
     body_size = len(body)
     param_count = len(request.query_params)
 
-    # Combined analysis of decoded path, query, and body for thorough detection
     decoded_path = unquote_plus(endpoint)
     decoded_query = unquote_plus(request.url.query)
     full_request_text = f"{endpoint} {decoded_path} ?{request.url.query} ?{decoded_query} {body}"
